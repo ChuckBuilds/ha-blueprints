@@ -257,15 +257,30 @@ variables:
     under: !input under_color
     ok: !input ok_color
   unit: "{{ state_attr(grill_entity, 'unit_of_measurement') or '°' }}"
-  # Whole-degree readings; none when a sensor is unset, unknown or unavailable.
-  grill: >-
-    {% set v = states(grill_entity) %}{{ (v | float) | round(0) | int if is_number(v) else none }}
+  # Every reading is converted to the grill sensor's unit (°F <-> °C), so
+  # mixed-unit sensors and helpers still compare and display correctly.
+  # Fixed target / tolerance are taken as already in that unit.
+  grill_raw: >-
+    {% set v = states(grill_entity) %}{{ v | float if is_number(v) else none }}
+  # Displayed whole degrees; the status uses the unrounded reading.
+  grill: "{{ grill_raw | round(0) | int if grill_raw is not none else none }}"
   target: >-
-    {% set v = states(target_entity) if target_entity else '' %}{{ v | float if is_number(v) else target_fixed | float }}
+    {% set v = states(target_entity) if target_entity else '' %}
+    {% if is_number(v) %}
+      {% set u = state_attr(target_entity, 'unit_of_measurement') %}{% set x = v | float %}
+      {% if u == '°C' and unit == '°F' %}{% set x = x * 9 / 5 + 32 %}{% elif u == '°F' and unit == '°C' %}{% set x = (x - 32) * 5 / 9 %}{% endif %}
+      {{ x }}
+    {% else %}{{ target_fixed | float }}{% endif %}
+  # A tolerance is a temperature difference: scaled, never offset.
   tolerance: >-
-    {% set v = states(tolerance_entity) if tolerance_entity else '' %}{{ v | float if is_number(v) else tolerance_fixed | float }}
+    {% set v = states(tolerance_entity) if tolerance_entity else '' %}
+    {% if is_number(v) %}
+      {% set u = state_attr(tolerance_entity, 'unit_of_measurement') %}{% set x = v | float %}
+      {% if u == '°C' and unit == '°F' %}{% set x = x * 9 / 5 %}{% elif u == '°F' and unit == '°C' %}{% set x = x * 5 / 9 %}{% endif %}
+      {{ x }}
+    {% else %}{{ tolerance_fixed | float }}{% endif %}
   status: >-
-    {% if grill is none %}unknown{% elif grill > target + tolerance %}over{% elif grill < target - tolerance %}under{% else %}ok{% endif %}
+    {% if grill_raw is none %}unknown{% elif grill_raw > target + tolerance %}over{% elif grill_raw < target - tolerance %}under{% else %}ok{% endif %}
   color: "{{ colors.get(status, '#8E8E93') }}"
   title: >-
     {% set badge = {'over': '▲ OVER', 'under': '▼ UNDER', 'ok': '✓'}.get(status, '') %}
@@ -274,11 +289,24 @@ variables:
     {% set ns = namespace(parts=[]) %}
     {% for e, label in [(grate_entity, grate_label), (food_entity_1, '🍗 ' ~ food_label_1), (food_entity_2, '🍗 ' ~ food_label_2)] if e %}
       {% set v = states(e) %}
-      {% set ns.parts = ns.parts + [label ~ ' ' ~ ((v | float) | round(0) | int ~ unit if is_number(v) else '—')] %}
+      {% if is_number(v) %}
+        {% set u = state_attr(e, 'unit_of_measurement') %}{% set x = v | float %}
+        {% if u == '°C' and unit == '°F' %}{% set x = x * 9 / 5 + 32 %}{% elif u == '°F' and unit == '°C' %}{% set x = (x - 32) * 5 / 9 %}{% endif %}
+        {% set ns.parts = ns.parts + [label ~ ' ' ~ (x | round(0) | int) ~ unit] %}
+      {% else %}
+        {% set ns.parts = ns.parts + [label ~ ' —'] %}
+      {% endif %}
     {% endfor %}
     {% set lines = [ns.parts | join('  ·  ')] if ns.parts else [] %}
     {% if show_target %}{% set lines = lines + ['Target ' ~ (target | round(0) | int) ~ ' ± ' ~ (tolerance | round(0) | int) ~ unit] %}{% endif %}
     {{ lines | join('\n') }}
+  # After the toggle turns off, refreshes keep re-sending the dismiss for 2
+  # minutes while the TV is online, in case the first one was missed or failed
+  # (the popup is pinned and never expires by itself).
+  dismiss_retry: >-
+    {{ is_state(pipup_tv, 'on')
+       and (now() - states[overlay_toggle].last_changed).total_seconds() < 120
+       if states[overlay_toggle] is not none else false }}
 
 actions:
   - choose:
@@ -303,12 +331,12 @@ actions:
               title_color: "{{ color }}"
               border_color: "{{ color }}"
               border_width: 4
-      - alias: Toggle turned off - remove the overlay
+      - alias: Toggle off - remove the overlay (and retry for 2 minutes)
         conditions:
-          - condition: trigger
-            id: toggle
           - condition: template
-            value_template: "{{ not is_state(overlay_toggle, 'on') }}"
+            value_template: >-
+              {{ not is_state(overlay_toggle, 'on')
+                 and (trigger.id == 'toggle' or dismiss_retry) }}
         sequence:
           - action: pipup.dismiss
             continue_on_error: true

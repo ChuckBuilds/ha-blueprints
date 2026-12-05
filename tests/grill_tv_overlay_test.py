@@ -6,7 +6,7 @@ pipup.show / pipup.dismiss actions (no TV needed).
     pip install homeassistant
     python tests/grill_tv_overlay_test.py        # ~15 s, exits 1 on any FAIL
 """
-import asyncio, logging, shutil, sys, tempfile
+import asyncio, logging, shutil, sys, tempfile, time
 from pathlib import Path
 from homeassistant import bootstrap, config_entries, core, loader
 from homeassistant.exceptions import HomeAssistantError
@@ -86,8 +86,10 @@ async def main():
     hass.states.async_set(TOGGLE, "on"); await asyncio.sleep(0.5)
     shown = took("pipup.show")
     s = shown[-1] if shown else {}
-    check("toggle on -> one pinned, muted popup on the picked TV",
-          len(shown) == 1 and s.get("duration") == 0 and s.get("muted") is True
+    # The toggle draws once; a /30 boundary inside the wait may draw again
+    # (correct behaviour), so accept repeats as long as they're identical.
+    check("toggle on -> pinned, muted popup on the picked TV",
+          shown and all(d == shown[0] for d in shown) and s.get("duration") == 0 and s.get("muted") is True
           and s.get("entity_id") == [TV] and s.get("position") == "bottom_left", shown)
     check("262 vs 225 ± 20 -> red, '▲ OVER'",
           s.get("title") == "🔥 Dome 262°F  ▲ OVER" and s.get("title_color") == "#FF3B30"
@@ -117,6 +119,28 @@ async def main():
     check("target / tolerance entities without a number -> fixed 225 ± 20 used",
           s.get("title") == "🔥 Dome 262°F  ▲ OVER" and s.get("message", "").endswith("Target 225 ± 20°F"), s)
 
+    # --- status uses the unrounded reading
+    hass.states.async_set("input_number.target", "225.0")
+    hass.states.async_set("input_number.tolerance", "20.0")
+    temps(dome="245.4")
+    s = await refresh()
+    check("245.4 vs 225 ± 20 -> over (not hidden by rounding to 245)",
+          s.get("title") == "🔥 Dome 245°F  ▲ OVER", s)
+
+    # --- mixed units are converted to the grill sensor's unit
+    temps()
+    hass.states.async_set("sensor.dome", "225.0", F)
+    hass.states.async_set("input_number.target", "107.2", {"unit_of_measurement": "°C"})
+    hass.states.async_set("input_number.tolerance", "10", {"unit_of_measurement": "°C"})
+    hass.states.async_set("sensor.food", "100", {"device_class": "temperature", "unit_of_measurement": "°C"})
+    s = await refresh()
+    check("°C target 107.2 ± 10 (225 ± 18 °F) vs 225 °F grill -> in range",
+          s.get("title") == "🔥 Dome 225°F  ✓" and s.get("message", "").endswith("Target 225 ± 18°F"), s)
+    check("°C food probe 100 -> shown as 212°F", "🍗 Chicken 212°F" in s.get("message", ""), repr(s.get("message")))
+    temps()
+    hass.states.async_set("input_number.target", "225.0", {"unit_of_measurement": "°F"})
+    hass.states.async_set("input_number.tolerance", "20.0", {"unit_of_measurement": "°F"})
+
     # --- toggle off
     calls.clear()
     hass.states.async_set(TOGGLE, "off"); await asyncio.sleep(0.5)
@@ -125,7 +149,19 @@ async def main():
     calls.clear()
     await hass.services.async_call("automation", "trigger", {"entity_id": "automation.full"}, blocking=True)
     await asyncio.sleep(0.3)
-    check("refresh while off -> nothing sent", not calls, calls)
+    check("refresh soon after turning off -> dismiss re-sent (retry), nothing drawn",
+          took("pipup.dismiss") and not took("pipup.show"), calls)
+    # Re-create the toggle as "off since 5 minutes ago" (a same-state set
+    # keeps last_changed). Those state changes fire the toggle trigger
+    # themselves, so let them settle before the check.
+    hass.states.async_remove(TOGGLE)
+    hass.states.async_set(TOGGLE, "off", timestamp=time.time() - 300)
+    await asyncio.sleep(0.5)
+    calls.clear()
+    await hass.services.async_call("automation", "trigger", {"entity_id": "automation.full"}, blocking=True)
+    await asyncio.sleep(0.3)
+    check("refresh long after turning off -> nothing sent for this overlay",
+          not took("pipup.show") and not took("pipup.dismiss"), calls)
 
     # --- minimal setup: time-pattern refresh, °C, no extra lines
     calls.clear()

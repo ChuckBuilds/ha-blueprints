@@ -39,7 +39,7 @@ an ESPHome BLE bridge, but any temperature sensors in Home Assistant work.
 | Item | Notes |
 |---|---|
 | Android TV / Google TV / Fire TV device | On the same network as Home Assistant (or allowed through your firewall on ports 5555 and 7979) |
-| Home Assistant 2024.10 or newer | |
+| Home Assistant 2024.10 or newer for the blueprint | The ha-pipup integration may need a newer version: check the requirements of the release you install (its README and `hacs.json`). This guide was tested with ha-pipup v2.0.1 on Home Assistant 2026.11 |
 | PiPup **fork** app on the TV | The original Play Store PiPup is not supported by ha-pipup |
 | ha-pipup integration | Via HACS (custom repository) or a manual copy |
 | A grill temperature sensor | Any `sensor` with `device_class: temperature` |
@@ -191,6 +191,7 @@ and in the terminal: `rm -r /config/www/pipup`.
 ```sh
 cd /tmp && rm -rf ha-pipup
 git clone --depth 1 --branch v2.0.1 https://github.com/mhoogenbosch/ha-pipup   # latest release tag
+mkdir -p /config/custom_components
 test ! -e /config/custom_components/pipup && cp -r ha-pipup/custom_components/pipup /config/custom_components/
 ```
 
@@ -306,11 +307,11 @@ entities:
 |---|---|
 | Toggle turns on | Overlay drawn within one refresh, pinned (`duration: 0`) |
 | Every refresh while on | Same popup ID re-sent, so it updates in place without flicker |
-| Grill above target + tolerance | Title and border red, `▲ OVER` |
+| Grill above target + tolerance | Title and border red, `▲ OVER` (compared unrounded: 245.4 against 225 ± 20 is over) |
 | Grill below target - tolerance | Title and border blue, `▼ UNDER` |
 | Grill in range | Title and border green, `✓` |
 | A sensor is unknown / unavailable | That reading shows `—`; the rest keeps working |
-| Toggle turns off | Overlay dismissed |
+| Toggle turns off | Overlay dismissed; for the next 2 minutes each refresh re-sends the dismiss while the TV is online, in case the first was missed or failed (the popup is pinned and never expires by itself) |
 | TV asleep or PiPup not running (Connectivity off) | Nothing is sent or logged; the overlay is redrawn on the first refresh after it's back |
 | A call fails while Connectivity still says on | That refresh is skipped (Home Assistant logs one line); the next one retries |
 | Toggle turned off while a draw is still in flight (slow TV) | Runs are queued in order, so the dismiss still happens and no late refresh redraws it |
@@ -322,15 +323,15 @@ entities:
 |---|---|---|
 | Overlay on/off | - | `input_boolean` or `switch` |
 | TV (PiPup) | - | The TV's PiPup **Connectivity** sensor; drawing pauses while it's off |
-| Grill temperature | - | Compared to the target; its unit is used for every line, so use sensors in the same unit (all °F or all °C) |
+| Grill temperature | - | Compared to the target. Its unit (°F / °C) is used for every line: other sensors and the target / tolerance entities are converted to it (a tolerance is scaled as a difference, not offset) |
 | Grill label | Dome | |
 | Second grill temperature / label | - / Grate | Optional, shown for reference |
 | Food probe 1 / label | - / Food | Optional |
 | Food probe 2 / label | - / Food 2 | Optional |
 | Target temperature entity | - | Optional `input_number` / `number` / `sensor` |
-| Fixed target | 225 | Used when no target entity is set, or it isn't a number |
+| Fixed target | 225 | Used when no target entity is set, or it isn't a number; in the grill sensor's unit |
 | Tolerance entity | - | Optional |
-| Fixed tolerance (±) | 20 | |
+| Fixed tolerance (±) | 20 | In the grill sensor's unit |
 | Show the target line | on | |
 | Position | Top right | Nine positions |
 | Refresh every | 10 s | 5 / 10 / 15 / 30 s |
@@ -367,9 +368,11 @@ entities:
 `python tests/grill_tv_overlay_test.py` runs the blueprint in a headless Home
 Assistant with fake sensors and fake `pipup.show` / `pipup.dismiss` actions, and
 checks the colors, the over / under / in-range states, missing sensors, the
-target entity and fallback, dismissing (including mid-draw on a slow TV), and
-that an offline TV gets no calls and no log spam.
+target entity and fallback, unrounded comparison, mixed °F / °C conversion,
+dismissing (including mid-draw on a slow TV, and the 2-minute retry), and that
+an offline TV gets no calls and no log spam.
 
-On a real TV: set the target just below the current grill temperature (red ▲
-OVER), then just above it (blue ▼ UNDER), then around it (green ✓), and turn the
+On a real TV, with the grill at, say, 262 and a tolerance of 20: set the target
+below 242 (grill above target + tolerance: red ▲ OVER), then above 282 (grill
+below target - tolerance: blue ▼ UNDER), then to 262 (green ✓), and turn the
 toggle off (overlay gone).
