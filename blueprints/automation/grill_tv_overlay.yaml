@@ -33,13 +33,15 @@ blueprint:
         pipup_tv:
           name: TV (PiPup)
           description: >-
-            Any one of the TV's PiPup entities, e.g. "<TV> Connectivity". It
-            only tells PiPup which TV to draw on.
+            The TV's PiPup "Connectivity" sensor. It tells PiPup which TV to
+            draw on, and drawing is skipped while it's off (TV asleep or PiPup
+            not running), so nothing is sent or logged until the TV is back.
           selector:
             entity:
               filter:
                 - integration: pipup
                   domain: binary_sensor
+                  device_class: connectivity
     sensors_section:
       name: Temperatures
       input:
@@ -218,8 +220,12 @@ blueprint:
           selector:
             text:
 
-# A tick that is still drawing when the next one fires is simply skipped.
-mode: single
+# Queued, not single: turning the toggle off while a draw is still in flight
+# (slow or unreachable TV) must still dismiss the overlay, and runs keep their
+# order so a late refresh can't redraw it after the dismiss. Each run checks
+# the toggle when it starts, so refreshes queued behind a dismiss do nothing.
+mode: queued
+max: 10
 max_exceeded: silent
 
 triggers:
@@ -232,6 +238,7 @@ triggers:
 
 variables:
   overlay_toggle: !input overlay_toggle
+  pipup_tv: !input pipup_tv
   grill_entity: !input grill_sensor
   grate_entity: !input grate_sensor
   food_entity_1: !input food_sensor_1
@@ -275,12 +282,15 @@ variables:
 
 actions:
   - choose:
-      - alias: Toggle on - draw or refresh the overlay
+      - alias: Toggle on and TV reachable - draw or refresh the overlay
         conditions:
           - condition: template
-            value_template: "{{ is_state(overlay_toggle, 'on') }}"
+            value_template: "{{ is_state(overlay_toggle, 'on') and is_state(pipup_tv, 'on') }}"
         sequence:
+          # A call that still fails (TV dropped off mid-refresh) doesn't stop
+          # the run; the next refresh retries.
           - action: pipup.show
+            continue_on_error: true
             target:
               entity_id: !input pipup_tv
             data:
@@ -301,6 +311,7 @@ actions:
             value_template: "{{ not is_state(overlay_toggle, 'on') }}"
         sequence:
           - action: pipup.dismiss
+            continue_on_error: true
             target:
               entity_id: !input pipup_tv
             data:

@@ -9,6 +9,7 @@ pipup.show / pipup.dismiss actions (no TV needed).
 import asyncio, logging, shutil, sys, tempfile
 from pathlib import Path
 from homeassistant import bootstrap, config_entries, core, loader
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.setup import async_setup_component
 
 logging.basicConfig(level=logging.CRITICAL)
@@ -44,6 +45,7 @@ async def main():
         hass.states.async_set("sensor.food", food, F)
 
     temps()
+    hass.states.async_set(TV, "on", {"device_class": "connectivity"})
     hass.states.async_set("input_number.target", "225.0", {"unit_of_measurement": "°F"})
     hass.states.async_set("input_number.tolerance", "20.0", {"unit_of_measurement": "°F"})
     hass.states.async_set(TOGGLE, "off")
@@ -135,6 +137,55 @@ async def main():
           s.get("title") == "🔥 Dome 130°C  ▲ OVER", s)
     check("no optional sensors and target line off -> empty message", s.get("message") == "", repr(s.get("message")))
     check("other overlay's popup ID untouched", not took("pipup.show") and not took("pipup.dismiss"), calls)
+    hass.states.async_set(TOGGLE2, "off"); await asyncio.sleep(0.5)
+
+    # --- a slow TV: turning the toggle off mid-draw must still remove the overlay
+    hass.services.async_remove("pipup", "show")
+
+    async def slow_show(call):
+        calls.append(("pipup.show", dict(call.data)))
+        await asyncio.sleep(3)
+    hass.services.async_register("pipup", "show", slow_show)
+    hass.states.async_set(TOGGLE, "on"); await asyncio.sleep(0.5)
+    calls.clear()
+    hass.states.async_set(TOGGLE, "off"); await asyncio.sleep(4)
+    check("toggle off while a draw is still in flight -> overlay still dismissed", took("pipup.dismiss"), calls)
+
+    # --- TV off / PiPup not running
+    errors = []
+
+    class Grab(logging.Handler):
+        def emit(self, record):
+            if record.levelno >= logging.ERROR:
+                errors.append(record.getMessage())
+    grab = Grab()
+    for name in ("homeassistant.components.automation", "homeassistant.helpers.script"):
+        lg = logging.getLogger(name)
+        lg.addHandler(grab); lg.setLevel(logging.ERROR)
+    hass.services.async_remove("pipup", "show")
+    hass.services.async_register("pipup", "show", rec("pipup.show"))
+    hass.states.async_set(TV, "off", {"device_class": "connectivity"})
+    calls.clear()
+    hass.states.async_set(TOGGLE, "on"); await asyncio.sleep(0.5)
+    await hass.services.async_call("automation", "trigger", {"entity_id": "automation.full"}, blocking=True)
+    await asyncio.sleep(0.3)
+    check("TV connectivity off -> nothing sent, nothing logged", not took("pipup.show") and not errors, (calls, errors))
+    hass.states.async_set(TV, "on", {"device_class": "connectivity"})
+    s = await refresh()
+    check("TV back -> next refresh draws again", s.get("title") == "🔥 Dome 262°F  ▲ OVER", s)
+
+    hass.services.async_remove("pipup", "show")
+
+    async def failing_show(call):
+        calls.append(("pipup.show", dict(call.data)))
+        raise HomeAssistantError("PiPup on the TV is unreachable")
+    hass.services.async_register("pipup", "show", failing_show)
+    calls.clear(); errors.clear()
+    await hass.services.async_call("automation", "trigger", {"entity_id": "automation.full"}, blocking=True)
+    await asyncio.sleep(0.3)
+    check("call fails while TV still shows online -> run doesn't error out (HA's one step line only)",
+          len(took("pipup.show")) == 1 and len(errors) <= 1
+          and not any("Error while executing automation" in e for e in errors), (calls, errors))
 
     await hass.async_stop(force=True)
     print(f"\n{sum(ok)}/{len(ok)} passed")

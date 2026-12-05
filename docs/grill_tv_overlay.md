@@ -14,8 +14,8 @@ Grate 279°F  ·  🍗 Chicken 160°F         blue under, green ✓ in range
 Target 225 ± 20°F
 ```
 
-It works on Android TV and Google TV devices (NVIDIA Shield, Chromecast with
-Google TV, Sony / TCL / Hisense TVs) and Fire TV, using the
+It should work on any Android TV, Google TV or Fire TV device the PiPup app
+supports, using the
 [PiPup fork](https://github.com/mhoogenbosch/PiPup) app and its
 [ha-pipup](https://github.com/mhoogenbosch/ha-pipup) integration. It was built
 and tested on an NVIDIA Shield (Android 11) with a ChefsTemp ProTemp S1 read by
@@ -274,7 +274,8 @@ or Settings > Automations & scenes > Blueprints > Import blueprint, and paste:
 
     https://github.com/ChuckBuilds/ha-blueprints/blob/main/blueprints/automation/grill_tv_overlay.yaml
 
-Create an automation from it, pick your toggle, TV and sensors, and save. Turn
+Create an automation from it, pick your toggle, the TV's **Connectivity**
+sensor and your temperature sensors, and save. Turn
 the toggle on: the overlay appears within one refresh.
 [`examples/grill_tv_overlay.yaml`](../examples/grill_tv_overlay.yaml) shows the
 YAML form.
@@ -310,7 +311,9 @@ entities:
 | Grill in range | Title and border green, `✓` |
 | A sensor is unknown / unavailable | That reading shows `—`; the rest keeps working |
 | Toggle turns off | Overlay dismissed |
-| TV off or PiPup not running | The `pipup.show` call fails for that refresh; the next one retries |
+| TV asleep or PiPup not running (Connectivity off) | Nothing is sent or logged; the overlay is redrawn on the first refresh after it's back |
+| A call fails while Connectivity still says on | That refresh is skipped (Home Assistant logs one line); the next one retries |
+| Toggle turned off while a draw is still in flight (slow TV) | Runs are queued in order, so the dismiss still happens and no late refresh redraws it |
 | Home Assistant restarts with the toggle on | Overlay redrawn on the first refresh |
 
 ## Inputs
@@ -318,8 +321,8 @@ entities:
 | Input | Default | Notes |
 |---|---|---|
 | Overlay on/off | - | `input_boolean` or `switch` |
-| TV (PiPup) | - | Any of the TV's PiPup binary sensors, e.g. Connectivity |
-| Grill temperature | - | Compared to the target; its unit is used for every line |
+| TV (PiPup) | - | The TV's PiPup **Connectivity** sensor; drawing pauses while it's off |
+| Grill temperature | - | Compared to the target; its unit is used for every line, so use sensors in the same unit (all °F or all °C) |
 | Grill label | Dome | |
 | Second grill temperature / label | - / Grate | Optional, shown for reference |
 | Food probe 1 / label | - / Food | Optional |
@@ -338,7 +341,7 @@ entities:
 
 | Symptom | Fix |
 |---|---|
-| Nothing appears | Check `binary_sensor.<tv>_connectivity` is on. If `binary_sensor.<tv>_permission_problem` is on, run `pipup.fix_permission` or repeat the `appops` command in step 1e. Open the automation's traces to see the rendered text and any error. |
+| Nothing appears | Check `binary_sensor.<tv>_connectivity` is on (the overlay waits for it). If `binary_sensor.<tv>_permission_problem` is on, run `pipup.fix_permission` or repeat the `appops` command in step 1e. Open the automation's traces to see the rendered text and any error. |
 | Overlay gone after the TV restarted | PiPup starts on boot. If it didn't, press the TV's **Reload** button entity or run `pipup.launch_app` (note: that opens the app screen), or repeat the broadcast in step 1e. |
 | Grill shows 32 °F, or graphs spike to huge numbers | Placeholder or garbage readings from the sensor; see [If your grill sensor misbehaves](#if-your-grill-sensor-misbehaves). |
 | Dome and grate disagree by 20 °F or more | Normal; see [step 3](#3-pick-your-temperature-sensors). |
@@ -351,8 +354,8 @@ entities:
   Only approve devices you own, and keep the TV on a trusted network or VLAN.
   The Android Debug Bridge integration needs it left on.
 - **PiPup** runs a small web server on the TV (port 7979) so Home Assistant can
-  send pop-ups. Anyone on the same network can send it pop-ups too. Keep the TV
-  on a network you trust.
+  send pop-ups. Unless PiPup's own settings restrict it, other devices on the
+  same network can send it pop-ups too. Keep the TV on a network you trust.
 - Both projects are third-party; you're trusting their maintainers' code. Pin
   to stable releases and leave automatic updates off if you want to review
   changes first.
@@ -364,7 +367,8 @@ entities:
 `python tests/grill_tv_overlay_test.py` runs the blueprint in a headless Home
 Assistant with fake sensors and fake `pipup.show` / `pipup.dismiss` actions, and
 checks the colors, the over / under / in-range states, missing sensors, the
-target entity and fallback, and dismissing.
+target entity and fallback, dismissing (including mid-draw on a slow TV), and
+that an offline TV gets no calls and no log spam.
 
 On a real TV: set the target just below the current grill temperature (red ▲
 OVER), then just above it (blue ▼ UNDER), then around it (green ✓), and turn the
