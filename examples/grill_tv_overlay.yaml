@@ -1,0 +1,67 @@
+# Helpers and an example automation for the Grill temps TV overlay blueprint.
+# Guide: docs/grill_tv_overlay.md
+#
+# Everything here can also be made in the UI (Settings > Devices & services >
+# Helpers). If you'd rather paste YAML, put this file in a package:
+#   configuration.yaml ->  homeassistant: { packages: !include_dir_named packages }
+#   then save this file as packages/grill_tv_overlay.yaml
+# Replace the example entity IDs with your own.
+
+input_boolean:
+  grill_overlay:
+    name: Grill overlay
+    icon: mdi:grill
+
+input_number:
+  grill_dome_target:
+    name: Grill dome target
+    min: 150
+    max: 700
+    step: 5
+    initial: 225
+    unit_of_measurement: "°F"
+    mode: box
+    icon: mdi:thermometer-high
+  grill_dome_tolerance:
+    name: Grill dome tolerance
+    min: 5
+    max: 75
+    step: 5
+    initial: 20
+    unit_of_measurement: "°F"
+    mode: box
+    icon: mdi:plus-minus-variant
+
+# Optional: a cleaned-up grill sensor. Some BLE bridges briefly report a
+# placeholder (0 °C, which shows as 32 °F) or a nonsense spike. This holds the
+# last good reading instead. Set the floor and ceiling for your unit.
+template:
+  - sensor:
+      - name: Grill Dome Temp
+        unique_id: grill_dome_temp_clean
+        device_class: temperature
+        state_class: measurement
+        unit_of_measurement: "°F"
+        state: >-
+          {% set v = states('sensor.your_grill_gauge_temp') %}
+          {% if is_number(v) and 50 < v | float < 1100 %}{{ v | float }}
+          {% elif is_number(this.state) %}{{ this.state }}
+          {% else %}{{ none }}{% endif %}
+
+# Example automation from the blueprint (the UI form writes the same thing).
+automation:
+  - id: grill_tv_overlay_living_room
+    alias: Grill temps overlay - living room TV
+    use_blueprint:
+      path: ChuckBuilds/grill_tv_overlay.yaml
+      input:
+        overlay_toggle: input_boolean.grill_overlay
+        pipup_tv: binary_sensor.living_room_tv_connectivity
+        grill_sensor: sensor.grill_dome_temp
+        grill_label: Dome
+        grate_sensor: sensor.your_probe_1_ambient
+        grate_label: Grate
+        food_sensor_1: sensor.your_probe_1_food
+        food_label_1: Chicken
+        target_entity: input_number.grill_dome_target
+        tolerance_entity: input_number.grill_dome_tolerance

@@ -1,0 +1,307 @@
+blueprint:
+  name: Grill temps TV overlay (PiPup)
+  description: >-
+    Pins your grill and food temperatures in a corner of an Android TV /
+    Google TV / NVIDIA Shield / Fire TV while a toggle is on, on top of
+    whatever is playing (it doesn't pause the show). The grill line turns
+    red with "OVER" or blue with "UNDER" when it drifts outside target ±
+    tolerance, and green when it's in range.
+
+    Needs the PiPup fork app on the TV and the ha-pipup integration in Home
+    Assistant. Setup guide:
+    https://github.com/ChuckBuilds/ha-blueprints/blob/main/docs/grill_tv_overlay.md
+  domain: automation
+  author: ChuckBuilds
+  source_url: https://github.com/ChuckBuilds/ha-blueprints/blob/main/blueprints/automation/grill_tv_overlay.yaml
+  homeassistant:
+    min_version: 2024.10.0
+  input:
+    tv_section:
+      name: TV and on/off
+      input:
+        overlay_toggle:
+          name: Overlay on/off
+          description: >-
+            The overlay shows while this is on and disappears when it turns
+            off. An input_boolean ("Grill overlay") or any switch.
+          selector:
+            entity:
+              filter:
+                - domain:
+                    - input_boolean
+                    - switch
+        pipup_tv:
+          name: TV (PiPup)
+          description: >-
+            Any one of the TV's PiPup entities, e.g. "<TV> Connectivity". It
+            only tells PiPup which TV to draw on.
+          selector:
+            entity:
+              filter:
+                - integration: pipup
+                  domain: binary_sensor
+    sensors_section:
+      name: Temperatures
+      input:
+        grill_sensor:
+          name: Grill temperature
+          description: >-
+            The temperature you hold to a target, usually the dome. Its unit
+            (°F / °C) is used for every line.
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+                  device_class: temperature
+        grill_label:
+          name: Grill label
+          default: Dome
+          selector:
+            text:
+        grate_sensor:
+          name: Second grill temperature (optional)
+          description: >-
+            E.g. a probe's ambient sensor at grate level. Shown for
+            reference; not compared to the target.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+                  device_class: temperature
+        grate_label:
+          name: Second grill label
+          default: Grate
+          selector:
+            text:
+        food_sensor_1:
+          name: Food probe 1 (optional)
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+                  device_class: temperature
+        food_label_1:
+          name: Food 1 label
+          default: Food
+          selector:
+            text:
+        food_sensor_2:
+          name: Food probe 2 (optional)
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+                  device_class: temperature
+        food_label_2:
+          name: Food 2 label
+          default: Food 2
+          selector:
+            text:
+    target_section:
+      name: Target and warning
+      input:
+        target_entity:
+          name: Target temperature entity (optional)
+          description: >-
+            An input_number / number / sensor holding the target, so you can
+            change it per cook from a dashboard. Leave empty to use the fixed
+            target below.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain:
+                    - input_number
+                    - number
+                    - sensor
+        target_fixed:
+          name: Fixed target
+          description: Used when no target entity is set, or it has no number.
+          default: 225
+          selector:
+            number:
+              min: 0
+              max: 1000
+              step: 5
+              mode: box
+        tolerance_entity:
+          name: Tolerance entity (optional)
+          description: An input_number / number / sensor. Leave empty to use the fixed tolerance.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain:
+                    - input_number
+                    - number
+                    - sensor
+        tolerance_fixed:
+          name: Fixed tolerance (±)
+          default: 20
+          selector:
+            number:
+              min: 1
+              max: 200
+              step: 1
+              mode: box
+        show_target:
+          name: Show the target line
+          default: true
+          selector:
+            boolean:
+    look_section:
+      name: Look and refresh
+      collapsed: true
+      input:
+        position:
+          name: Position
+          default: top_right
+          selector:
+            select:
+              options:
+                - label: Top left
+                  value: top_left
+                - label: Top center
+                  value: top_center
+                - label: Top right
+                  value: top_right
+                - label: Center left
+                  value: center_left
+                - label: Center
+                  value: center
+                - label: Center right
+                  value: center_right
+                - label: Bottom left
+                  value: bottom_left
+                - label: Bottom center
+                  value: bottom_center
+                - label: Bottom right
+                  value: bottom_right
+        refresh:
+          name: Refresh every
+          default: "/10"
+          selector:
+            select:
+              options:
+                - label: 5 seconds
+                  value: "/5"
+                - label: 10 seconds
+                  value: "/10"
+                - label: 15 seconds
+                  value: "/15"
+                - label: 30 seconds
+                  value: "/30"
+        over_color:
+          name: Over-target color
+          default: "#FF3B30"
+          selector:
+            text:
+        under_color:
+          name: Under-target color
+          default: "#0A84FF"
+          selector:
+            text:
+        ok_color:
+          name: In-range color
+          default: "#34C759"
+          selector:
+            text:
+        popup_id:
+          name: Popup ID
+          description: >-
+            Re-sending the same ID updates the overlay in place. Change it only
+            if you run two of these on one TV.
+          default: grill_temps
+          selector:
+            text:
+
+# A tick that is still drawing when the next one fires is simply skipped.
+mode: single
+max_exceeded: silent
+
+triggers:
+  - trigger: state
+    entity_id: !input overlay_toggle
+    id: toggle
+  - trigger: time_pattern
+    seconds: !input refresh
+    id: tick
+
+variables:
+  overlay_toggle: !input overlay_toggle
+  grill_entity: !input grill_sensor
+  grate_entity: !input grate_sensor
+  food_entity_1: !input food_sensor_1
+  food_entity_2: !input food_sensor_2
+  grill_label: !input grill_label
+  grate_label: !input grate_label
+  food_label_1: !input food_label_1
+  food_label_2: !input food_label_2
+  target_entity: !input target_entity
+  target_fixed: !input target_fixed
+  tolerance_entity: !input tolerance_entity
+  tolerance_fixed: !input tolerance_fixed
+  show_target: !input show_target
+  colors:
+    over: !input over_color
+    under: !input under_color
+    ok: !input ok_color
+  unit: "{{ state_attr(grill_entity, 'unit_of_measurement') or '°' }}"
+  # Whole-degree readings; none when a sensor is unset, unknown or unavailable.
+  grill: >-
+    {% set v = states(grill_entity) %}{{ (v | float) | round(0) | int if is_number(v) else none }}
+  target: >-
+    {% set v = states(target_entity) if target_entity else '' %}{{ v | float if is_number(v) else target_fixed | float }}
+  tolerance: >-
+    {% set v = states(tolerance_entity) if tolerance_entity else '' %}{{ v | float if is_number(v) else tolerance_fixed | float }}
+  status: >-
+    {% if grill is none %}unknown{% elif grill > target + tolerance %}over{% elif grill < target - tolerance %}under{% else %}ok{% endif %}
+  color: "{{ colors.get(status, '#8E8E93') }}"
+  title: >-
+    {% set badge = {'over': '▲ OVER', 'under': '▼ UNDER', 'ok': '✓'}.get(status, '') %}
+    🔥 {{ grill_label }} {{ grill ~ unit if grill is not none else '—' }}  {{ badge }}
+  message: >-
+    {% set ns = namespace(parts=[]) %}
+    {% for e, label in [(grate_entity, grate_label), (food_entity_1, '🍗 ' ~ food_label_1), (food_entity_2, '🍗 ' ~ food_label_2)] if e %}
+      {% set v = states(e) %}
+      {% set ns.parts = ns.parts + [label ~ ' ' ~ ((v | float) | round(0) | int ~ unit if is_number(v) else '—')] %}
+    {% endfor %}
+    {% set lines = [ns.parts | join('  ·  ')] if ns.parts else [] %}
+    {% if show_target %}{% set lines = lines + ['Target ' ~ (target | round(0) | int) ~ ' ± ' ~ (tolerance | round(0) | int) ~ unit] %}{% endif %}
+    {{ lines | join('\n') }}
+
+actions:
+  - choose:
+      - alias: Toggle on - draw or refresh the overlay
+        conditions:
+          - condition: template
+            value_template: "{{ is_state(overlay_toggle, 'on') }}"
+        sequence:
+          - action: pipup.show
+            target:
+              entity_id: !input pipup_tv
+            data:
+              popup_id: !input popup_id
+              duration: 0
+              position: !input position
+              muted: true
+              title: "{{ title }}"
+              message: "{{ message }}"
+              title_color: "{{ color }}"
+              border_color: "{{ color }}"
+              border_width: 4
+      - alias: Toggle turned off - remove the overlay
+        conditions:
+          - condition: trigger
+            id: toggle
+          - condition: template
+            value_template: "{{ not is_state(overlay_toggle, 'on') }}"
+        sequence:
+          - action: pipup.dismiss
+            target:
+              entity_id: !input pipup_tv
+            data:
+              popup_id: !input popup_id
