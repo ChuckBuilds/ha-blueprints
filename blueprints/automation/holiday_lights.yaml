@@ -1,0 +1,218 @@
+blueprint:
+  name: Holiday lights - sunset to bedtime
+  description: >-
+    Christmas tree, porch lights, window candles: switches the plugs you pick
+    on at sunset and off again at a set time, or as soon as sleep mode turns
+    on - whichever comes first.
+
+    Going to bed early is the reason for the sleep mode half. Press the
+    goodnight button at 21:30 and the tree goes off with everything else,
+    instead of burning until the 23:00 off time. Turn sleep mode back off
+    while it is still evening (a mis-press, or you got back up) and the lights
+    come back on.
+
+    A restart in the middle of the evening does not leave the lights in the
+    wrong state either. When Home Assistant starts it works out where in the
+    evening it is: between sunset and the off time (and not asleep) the lights
+    go on, any other time they go off. That also catches an off time missed
+    because Home Assistant was down for an update at the time.
+
+    Apart from that restart check, nothing here touches the lights outside the
+    evening, so you can still switch the tree on by hand on a Saturday
+    morning.
+  domain: automation
+  author: ChuckBuilds
+  input:
+    lights:
+      name: Plugs / lights
+      description: >-
+        The smart plugs (switch) or lights to control. Pick as many as you
+        like; they all go on and off together.
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: switch
+            - domain: light
+
+    sunset_offset:
+      name: Sunset offset
+      description: >-
+        Minutes relative to sunset to switch on. Negative is before sunset
+        (-30 = half an hour before), positive is after.
+      default: 0
+      selector:
+        number:
+          min: -180
+          max: 180
+          step: 5
+          unit_of_measurement: minutes
+          mode: box
+
+    off_time:
+      name: Off time
+      description: >-
+        When the lights go off if sleep mode has not already turned them off.
+        A time after midnight (e.g. 01:00) works too - it is taken as that
+        night, not that morning.
+      default: "23:00:00"
+      selector:
+        time:
+
+    sleep_toggle:
+      name: Sleep mode toggle
+      description: >-
+        The input_boolean your goodnight button sets. Turning on switches the
+        lights off; turning off again before the off time switches them back
+        on. Leave empty to use the off time only.
+      default: ""
+      selector:
+        entity:
+          filter:
+            - domain: input_boolean
+
+    season_toggle:
+      name: Holiday season toggle (optional)
+      description: >-
+        An input_boolean that has to be on for any of this to happen, so you
+        can keep the automation for next year and just flip the toggle. Turning
+        it off during the evening switches the lights off; turning it on during
+        the evening switches them on. Leave empty to rely on enabling and
+        disabling the automation itself.
+      default: ""
+      selector:
+        entity:
+          filter:
+            - domain: input_boolean
+
+# Every decision below is made from the current state, not from which trigger
+# fired, so a run that starts late (restart) or twice (sunset plus a sleep
+# toggle at the same moment) lands in the same place. Restart is just the
+# cheapest mode that keeps only the latest decision.
+mode: restart
+max_exceeded: silent
+
+# The template triggers below need these, and triggers can only see
+# trigger_variables.
+trigger_variables:
+  sleep_toggle: !input sleep_toggle
+  season_toggle: !input season_toggle
+
+variables:
+  lights: !input lights
+  sunset_offset: !input sunset_offset
+  off_time: !input off_time
+
+  asleep: "{{ sleep_toggle != '' and is_state(sleep_toggle, 'on') }}"
+  in_season: "{{ season_toggle == '' or is_state(season_toggle, 'on') }}"
+
+  # Between tonight's (offset) sunset and the off time. sun.sun only knows the
+  # NEXT sunset, which after sunset is tomorrow's. Stepping that back a day can
+  # be a few minutes off from today's (sunset drifts day to day, more the
+  # further north you are), and landing a few seconds after the real one would
+  # make "just after sunset" look like "before sunset". So the estimate gets
+  # 10 minutes of slack; the exact sunset is only ever used before it happens.
+  # The off time may be after midnight, in which case the window wraps.
+  in_evening: >-
+    {% set ns = state_attr('sun.sun', 'next_setting') %}
+    {% if ns is none %}
+      false
+    {% else %}
+      {% set n = now() %}
+      {% set s = as_local(as_datetime(ns)) %}
+      {% if s.date() > n.date() %}
+        {% set s = s - timedelta(days=1, minutes=10) %}
+      {% endif %}
+      {% set on_at = s + timedelta(minutes=sunset_offset | float(0)) %}
+      {% set off_at = today_at(off_time) %}
+      {% if off_at > on_at %}
+        {{ on_at <= n and n < off_at }}
+      {% else %}
+        {{ n >= on_at or n < off_at }}
+      {% endif %}
+    {% endif %}
+
+  should_be_on: "{{ in_evening and in_season and not asleep }}"
+
+triggers:
+  - trigger: sun
+    event: sunset
+    offset:
+      minutes: !input sunset_offset
+    id: sunset
+
+  - trigger: time
+    at: !input off_time
+    id: off_time
+
+  - trigger: template
+    value_template: "{{ sleep_toggle != '' and is_state(sleep_toggle, 'on') }}"
+    id: sleep_on
+
+  - trigger: template
+    value_template: "{{ sleep_toggle != '' and is_state(sleep_toggle, 'off') }}"
+    id: sleep_off
+
+  - trigger: template
+    value_template: "{{ season_toggle != '' and is_state(season_toggle, 'on') }}"
+    id: season_on
+
+  - trigger: template
+    value_template: "{{ season_toggle != '' and is_state(season_toggle, 'off') }}"
+    id: season_off
+
+  - trigger: homeassistant
+    event: start
+    id: start
+
+conditions: []
+
+actions:
+  - choose:
+      # Sunset itself is the one moment the window check could be a hair off
+      # (yesterday's-sunset estimate vs the real trigger), so it only checks
+      # the things that can veto it.
+      - conditions:
+          - condition: trigger
+            id: sunset
+          - condition: template
+            value_template: "{{ in_season and not asleep }}"
+        sequence:
+          - action: homeassistant.turn_on
+            target:
+              entity_id: "{{ lights }}"
+
+      - conditions:
+          - condition: trigger
+            id:
+              - off_time
+              - sleep_on
+              - season_off
+        sequence:
+          - action: homeassistant.turn_off
+            target:
+              entity_id: "{{ lights }}"
+
+      # Woke back up / season switched on / restart: on if it is the evening.
+      # Only a restart switches them off otherwise - sleep mode clearing in the
+      # morning must not kill a tree someone switched on by hand.
+      - conditions:
+          - condition: trigger
+            id:
+              - sleep_off
+              - season_on
+              - start
+          - condition: template
+            value_template: "{{ should_be_on }}"
+        sequence:
+          - action: homeassistant.turn_on
+            target:
+              entity_id: "{{ lights }}"
+
+      - conditions:
+          - condition: trigger
+            id: start
+        sequence:
+          - action: homeassistant.turn_off
+            target:
+              entity_id: "{{ lights }}"

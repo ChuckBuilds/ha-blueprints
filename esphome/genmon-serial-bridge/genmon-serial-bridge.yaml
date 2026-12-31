@@ -1,0 +1,131 @@
+# Genmon ESP32 serial bridge (ESPHome) - ChuckBuilds version
+# Based on https://github.com/gregmac/Genmon-ESP32-Serial-Bridge by gregmac.
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Before flashing: add the values from secrets.example.yaml to your ESPHome secrets.
+
+substitutions:
+  name: esp-generac
+  display_name: ESP Generac
+
+esphome:
+  name: $name
+  friendly_name: $display_name
+
+esp32:
+  board: esp32dev
+  framework:
+    type: arduino
+
+# Logging stays on USB (UART0). The generator link uses its own UART on GPIO16/17.
+logger:
+  baud_rate: 115200
+
+# Home Assistant API (key lives in secrets.yaml)
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+# OTA updates are encrypted with the same API key
+ota:
+  - platform: esphome
+    encryption:
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+  # Fallback hotspot (captive portal) if Wi-Fi connection fails
+  ap:
+    ssid: $display_name Fallback Hotspot
+    password: !secret fallback_ap_password
+
+captive_portal:
+
+web_server:
+  port: 80
+  include_internal: true
+
+external_components:
+  - source: github://SONOFF-Technologies/esphome-stream-server
+
+# Generator RS232 link via MAX3232
+#   GPIO17 (ESP32 TX) -> MAX3232 TTL in  (receive side)
+#   GPIO16 (ESP32 RX) <- MAX3232 TTL out (transmit side)
+uart:
+  id: uart_bus
+  baud_rate: 9600
+  tx_pin: GPIO17
+  rx_pin: GPIO16
+  # Hex dump of all traffic in the logs. Handy while testing;
+  # comment this block out once Genmon is talking reliably.
+  debug:
+    direction: BOTH
+    after:
+      timeout: 100ms
+    sequence:
+      - lambda: UARTDebug::log_hex(direction, bytes, ' ');
+
+stream_server:
+  uart_id: uart_bus
+  port: 6638
+
+# Board's onboard WS2812 RGB LED on GPIO2. Optional: shows up in HA as a light.
+light:
+  - platform: esp32_rmt_led_strip
+    # GPIO2 is a boot strapping pin; the board is built around the LED there.
+    pin:
+      number: GPIO2
+      ignore_strapping_warning: true
+    name: "$display_name LED"
+    num_leds: 1
+    chipset: WS2812
+    channel_colors: GRB
+
+# DS18B20 probes on the 1-Wire bus (GPIO4, 4.7k pull-up on the adapter board).
+# Boot log lists each probe's address under the 1-Wire bus "Found devices".
+one_wire:
+  - platform: gpio
+    pin: GPIO4
+
+sensor:
+  # Single probe for testing: no address needed while it's the only one on the bus.
+  - platform: dallas_temp
+    name: "Generator Test Temperature"
+    update_interval: 30s
+    unit_of_measurement: "°F"
+    filters:
+      - multiply: 1.8
+      - offset: 32.0
+
+  # With both probes connected, delete the test entry above and use these:
+  # - platform: dallas_temp
+  #   address: 0xREPLACE_ME          # inside-Generac probe (via Cat6)
+  #   name: "Generator Inside Temperature"
+  #   update_interval: 30s
+  #   unit_of_measurement: "°F"
+  #   filters:
+  #     - multiply: 1.8
+  #     - offset: 32.0
+  # - platform: dallas_temp
+  #   address: 0xREPLACE_ME          # ambient probe (via gland)
+  #   name: "Generator Ambient Temperature"
+  #   update_interval: 30s
+  #   unit_of_measurement: "°F"
+  #   filters:
+  #     - multiply: 1.8
+  #     - offset: 32.0
+
+  - platform: wifi_signal
+    name: "$display_name WiFi Signal"
+    update_interval: 60s
+
+text_sensor:
+  - platform: wifi_info
+    ip_address:
+      name: "$display_name IP Address"
+  - platform: version
+    name: "$display_name ESPHome Version"
