@@ -33,11 +33,12 @@ def place_sunset(hass, seconds):
     target = dt_util.utcnow() + timedelta(seconds=seconds)
     hass.config.latitude, hass.config.longitude = 40.0, 0.0
     for _ in range(12):
-        diff = (get_astral_event_next(hass, "sunset") - target).total_seconds()
+        # Search from 12 h before the target, so this is always the sunset nearest to it.
+        # (Aiming with tomorrow's sunset can miss: it moves by up to about a minute a day.)
+        nearest = get_astral_event_next(hass, "sunset", target - timedelta(hours=12))
+        diff = (nearest - target).total_seconds()
         if abs(diff) < 0.5:
             return
-        if diff > 43200:  # landed on tomorrow's sunset: aim at today's
-            diff -= 86400
         hass.config.longitude = ((hass.config.longitude + diff / 240 + 180) % 360) - 180
     raise SystemExit("could not place sunset")
 
