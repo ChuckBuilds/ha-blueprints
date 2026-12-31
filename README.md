@@ -25,6 +25,15 @@ The four alarm blueprints work together as one system: start with the
 - [Bed-aware sleep mode (Adaptive Lighting safe)](docs/sleep_mode.md): a pattern built from
   helpers and automations, no blueprint to import.
 
+## ESPHome projects
+
+Device configs from my videos. These are not blueprints: copy the YAML into ESPHome instead of
+importing it.
+
+| Project | What it does |
+|---|---|
+| [Genmon ESP32 serial bridge](esphome/genmon-serial-bridge/README.md) | Connects a standby generator's serial port to Genmon over Wi-Fi |
+
 ## Importing by URL
 
 If the Import button doesn't work for you: Settings > Automations & scenes > Blueprints >
@@ -36,5 +45,6 @@ Import blueprint, and paste the blueprint's GitHub URL from its guide.
 |---|---|
 | `blueprints/automation/` | The blueprint files (these paths are what Home Assistant re-imports from, so they don't move) |
 | `docs/` | One guide per blueprint |
+| `esphome/` | ESPHome device configs, one folder per project |
 | `examples/` | Helpers and example automations in YAML |
 | `tests/` | `runtime_test.py` (alarm blueprints), `presence_test.py` (presence arm / disarm), `leak_test.py` (leak shutoff), `auto_lock_test.py` (auto-lock failures), `presence_lights_test.py` (presence lights), `holiday_lights_test.py` (holiday lights) and `extras_test.py` (lock when armed, sensor health), run in a headless Home Assistant |
